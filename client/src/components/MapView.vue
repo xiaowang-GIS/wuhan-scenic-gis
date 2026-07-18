@@ -11,7 +11,8 @@ import VectorLayer from 'ol/layer/Vector';
 import Heatmap from 'ol/layer/Heatmap';
 import VectorSource from 'ol/source/Vector';
 import XYZ from 'ol/source/XYZ';
-import GeoJSON from 'ol/format/GeoJSON';
+import Feature from 'ol/Feature';
+import Point from 'ol/geom/Point';
 import { fromLonLat } from 'ol/proj';
 import Style from 'ol/style/Style';
 import Circle from 'ol/style/Circle';
@@ -22,15 +23,14 @@ import request from '../utils/request';
 
 const emit = defineEmits(['selectScenic', 'mapReady']);
 const mapRef = ref(null);
+
 let map = null;
 let scenicLayer = null;
 let heatmapLayer = null;
 let scenicSource = null;
 let hoverFeature = null;
 
-// 初始化地图
 const initMap = () => {
-  // 高德底图
   const amapLayer = new TileLayer({
     source: new XYZ({
       url: 'https://webrd0{1-4}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=8&x={x}&y={y}&z={z}',
@@ -39,30 +39,19 @@ const initMap = () => {
     zIndex: 1
   });
 
-  // 景点数据源
   scenicSource = new VectorSource();
 
-  // 景点矢量图层 - 高zIndex + 动态样式
   scenicLayer = new VectorLayer({
     source: scenicSource,
     zIndex: 100,
     style: feature => {
       const isHover = feature === hoverFeature;
-      const radius = isHover ? 12 : 9;
-      
       return new Style({
         image: new Circle({
-          radius: radius,
-          // 发光阴影效果
-          stroke: new Stroke({
-            color: '#ffffff',
-            width: 3
-          }),
-          fill: new Fill({
-            color: isHover ? '#e63946' : '#f56c6c'
-          })
+          radius: isHover ? 12 : 9,
+          stroke: new Stroke({ color: '#ffffff', width: 3 }),
+          fill: new Fill({ color: isHover ? '#e63946' : '#f56c6c' })
         }),
-        // 文字标注 - 加粗描边，保证清晰度
         text: new Text({
           text: feature.get('name') || '',
           font: 'bold 13px "Microsoft YaHei", sans-serif',
@@ -86,49 +75,56 @@ const initMap = () => {
     })
   });
 
-  // 鼠标悬停高亮
-  map.on('pointermove', (evt) => {
+  map.on('pointermove', evt => {
     const feature = map.forEachFeatureAtPixel(evt.pixel, f => f, { hitTolerance: 5 });
     if (feature !== hoverFeature) {
       hoverFeature = feature;
-      scenicLayer.changed(); // 触发样式重绘
+      scenicLayer.changed();
       map.getViewport().style.cursor = feature ? 'pointer' : 'default';
     }
   });
 
-  // 景点点击事件
-  map.on('singleclick', (evt) => {
+  map.on('singleclick', evt => {
     const feature = map.forEachFeatureAtPixel(evt.pixel, f => f, { hitTolerance: 8 });
     if (feature && feature.get('name')) {
       const props = feature.getProperties();
-      const location = `${props.lng},${props.lat}`;
-      emit('selectScenic', { properties: props, location });
+      emit('selectScenic', { properties: props, location: `${props.lng},${props.lat}` });
     }
   });
 
-  console.log('地图初始化完成');
   emit('mapReady', map);
 };
 
-// 加载景点数据
 const loadScenicData = async (params = {}) => {
   try {
-    console.log('查询参数:', params);
     const res = await request.get('/scenic/list', { params: { ...params, pageSize: 100 } });
-    
     if (res.code !== 200) return;
-    
-    const features = new GeoJSON().readFeatures(res.data, {
-      featureProjection: 'EPSG:3857'
+
+    const list = Array.isArray(res.data) ? res.data : (res.data?.list || []);
+    const features = list.map(item => {
+      const feat = new Feature({
+        geometry: new Point(fromLonLat([Number(item.lng), Number(item.lat)])),
+        id: item.id,
+        name: item.name,
+        type: item.type,
+        area: item.area,
+        address: item.address,
+        lng: item.lng,
+        lat: item.lat,
+        rating: item.rating,
+        hot_value: item.hot_value,
+        description: item.description
+      });
+      feat.setId(item.id);
+      return feat;
     });
 
     scenicSource.clear();
     scenicSource.addFeatures(features);
 
-    // 自动缩放至结果范围
-    if (features.length > 0) {
+    if (map && features.length > 0) {
       map.getView().fit(scenicSource.getExtent(), {
-        padding: [120, 320, 120, 120], // 左侧留面板空间
+        padding: [120, 320, 120, 120],
         duration: 600,
         maxZoom: 15
       });
@@ -138,36 +134,60 @@ const loadScenicData = async (params = {}) => {
   }
 };
 
-// 热力图
 const initHeatmap = () => {
-  if (heatmapLayer) return;
+  if (heatmapLayer) {
+    scenicLayer.setVisible(false);
+    return;
+  }
+  
   heatmapLayer = new Heatmap({
     source: scenicSource,
-    blur: 20,
-    radius: 14,
-    zIndex: 50,
-    weight: feature => (feature.get('hot_value') || 50) / 100
+    zIndex: 99,
+    radius: 60,
+    blur: 45,
+    opacity: 0.95,
+    weight: feature => {
+      const hotValue = feature.get('hot_value') || 50;
+      return Math.max(0.1, Math.min(1, hotValue / 100));
+    },
+    gradient: [
+      'rgba(0, 100, 255, 0)',
+      'rgba(0, 210, 255, 0.7)',
+      'rgba(0, 255, 180, 0.75)',
+      'rgba(255, 255, 0, 0.85)',
+      'rgba(255, 140, 0, 0.92)',
+      'rgba(255, 30, 30, 1)'
+    ]
   });
+
   map.addLayer(heatmapLayer);
+  scenicLayer.setVisible(false);
 };
 
 const removeHeatmap = () => {
-  if (heatmapLayer) {
+  if (map && heatmapLayer) {
     map.removeLayer(heatmapLayer);
     heatmapLayer = null;
   }
+  scenicLayer.setVisible(true);
 };
 
 onMounted(() => {
   initMap();
-  loadScenicData();
+  if (map) loadScenicData();
 });
 
 onUnmounted(() => {
   map?.dispose();
 });
 
-defineExpose({ loadScenicData, initHeatmap, removeHeatmap, map, scenicSource });
+defineExpose({
+  loadScenicData,
+  initHeatmap,
+  removeHeatmap,
+  map,
+  scenicSource
+});
 </script>
 
 <style scoped>

@@ -7,14 +7,37 @@ const auth = require('../middleware/auth');
 // 多条件查询景点（公开接口，返回GeoJSON）
 router.get('/list', async (req, res) => {
   try {
-    const { name, type, minRating, maxRating, area, page = 1, pageSize = 20 } = req.query;
+    const { name = '', type = '', area = '', pageNum = 1, pageSize = 20 } = req.query;
     const where = {};
-    
-    if (name && name.trim()) where.name = { [Op.like]: `%${name.trim()}%` };
-    if (type && type.trim()) where.type = type;
-    if (area && area.trim()) where.area = area;
-    if (minRating && maxRating) where.rating = { [Op.between]: [Number(minRating), Number(maxRating)] };
 
+    if (name.trim()) {
+      where.name = { [Op.like]: `%${name.trim()}%` };
+    }
+    if (type) where.type = type;
+    if (area) where.area = area;
+
+    const { count, rows } = await ScenicSpot.findAndCountAll({
+      where,
+      offset: (Number(pageNum) - 1) * Number(pageSize),
+      limit: Number(pageSize),
+      order: [['id', 'DESC']]
+    });
+
+    res.json({
+      code: 200,
+      msg: '查询成功',
+      data: {
+        total: count,
+        list: rows,
+        pageNum: Number(pageNum),
+        pageSize: Number(pageSize)
+      }
+    });
+  } catch (err) {
+    console.error('景点查询失败：', err);
+    res.json({ code: 500, msg: '查询失败', error: err.message });
+  }
+});
     const { count, rows } = await ScenicSpot.findAndCountAll({
       where,
       offset: (page - 1) * Number(pageSize),

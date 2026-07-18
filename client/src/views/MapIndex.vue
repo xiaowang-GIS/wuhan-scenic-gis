@@ -80,7 +80,11 @@ const handleSelectScenic = ({ location }) => {
 
 const toggleHeatmap = () => {
   showHeatmap.value = !showHeatmap.value;
-  showHeatmap.value ? mapRef.value.initHeatmap() : mapRef.value.removeHeatmap();
+  if (showHeatmap.value) {
+    mapRef.value.initHeatmap(); // 必须和子组件 expose 的方法名完全一致
+  } else {
+    mapRef.value.removeHeatmap();
+  }
 };
 
 const logout = () => {
